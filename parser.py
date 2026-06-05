@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 # pyrefly: ignore [missing-import]
 from google import genai
 # pyrefly: ignore [missing-import]
-from google.genai import types
+from google.genai import types, errors
 # pyrefly: ignore [missing-import]
 from pydantic import ValidationError
 # Import our absolute source of truth
@@ -14,9 +14,15 @@ from model import SpacerPart
 load_dotenv()
 
 # Initialize the Gemini Client
-# It automatically looks for GEMINI_API_KEY in your environment variables
 client = genai.Client()
 
+
+
+# ==========================================
+# AGENT 1: THE EXTRACTOR
+# Role: Strict data parsing and JSON mapping. 
+# Behavior: Deterministic (Temperature 0.1). Forces Pydantic schema compliance.
+# ==========================================
 def extract_cad_parameters(user_prompt: str):
     print("Sending prompt to Gemini for extraction...")
     
@@ -26,9 +32,10 @@ def extract_cad_parameters(user_prompt: str):
             model='gemini-2.5-flash',
             contents=user_prompt,
             config=types.GenerateContentConfig(
+                system_instruction="You are a strict data extraction engine for a machine shop. If a parameter (like coordinates, material, or dimensions) is not explicitly stated or cannot be logically deduced from the prompt, you MUST set it to null. Do not guess or invent values.",
                 response_mime_type="application/json",
                 response_schema=SpacerPart,
-                temperature=0.1, # Keep it low so the AI doesn't get "creative" with math
+                temperature=0.1,
             ),
         )
         
@@ -44,14 +51,69 @@ def extract_cad_parameters(user_prompt: str):
         print("\n[ERROR] VALIDATION ERROR: Missing or incorrect data!")
         print(e)
         return None
+        
+    except errors.APIError as e:
+        print(f"\n[ERROR] Gemini API Error: {e.message}")
+        print("The Google servers are currently experiencing high demand. Please try running the script again in a few seconds.")
+        return None
+
+
+
+# ==========================================
+# AGENT 2: THE COMMUNICATOR (CLARIFICATION LOOP)
+# Role: Human-in-the-loop exception handling.
+# Behavior: Conversational. Reads validation errors and asks the worker for missing dimensions.
+# ==========================================
+def check_and_clarify(validated_data, original_prompt: str):
+    missing_items = []
+    
+    # 1. Inspect the JSON for missing critical data
+    for idx, feature in enumerate(validated_data.geometry_features):
+        if feature.coordinates is None:
+            missing_items.append(f"X/Y coordinates for the {feature.diameter}mm {feature.type}")
+    
+    # If nothing is missing, we give the green light!
+    if not missing_items:
+        print("\n🟢 All critical data is present! Ready to generate CAD file.")
+        return True
+        
+    # 2. If data IS missing, trigger the Agentic Loop
+    print(f"\n⚠️ Missing critical data detected: {missing_items}")
+    print("Triggering Agentic Clarification Loop...\n")
+    
+    # We instruct Gemini to act as a human-in-the-loop assistant
+    system_prompt = f"""
+    A factory floor worker submitted this request: "{original_prompt}"
+    However, they forgot to provide the following critical dimensions: {missing_items}.
+    You are a professional machinist assistant. Write a short, polite, one-sentence question asking the worker to provide exactly this missing information so you can safely program the CNC machine. Do not use robotic or highly technical jargon.
+    """
+    
+    # Call Gemini standard text generation (no JSON forcing here)
+    try:
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=system_prompt,
+        )
+        
+        print("🤖 PrecisionX asks the worker:")
+        print(f"> {response.text}")
+        return False
+        
+    except errors.APIError as e:
+        print(f"\n[ERROR] Gemini API Error: {e.message}")
+        print("The Google servers are currently experiencing high demand. Please try running the script again in a few seconds.")
+        return False
+
+    
 
 # --- Testing the Engine ---
 if __name__ == "__main__":
-    # A messy prompt a factory worker might type
-    test_prompt = """
-    I need a spacer made out of 316L stainless. 
-    Put two 16mm holes in it, spaced out. One at X:25, Y:-34 and the other at X:325, Y:-34.
-    Make sure they are through holes with an H7 tolerance.
-    """
+    # The lazy worker prompt
+    test_prompt = "Need a steel spacer with a 16mm hole."
     
-    extract_cad_parameters(test_prompt)
+    # Step A: Try to extract the JSON
+    extracted_json = extract_cad_parameters(test_prompt)
+    
+    # Step B: If extraction worked, check for missing data
+    if extracted_json:
+        check_and_clarify(extracted_json, test_prompt)

@@ -1,24 +1,26 @@
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 class Coordinate(BaseModel):
-    x: float = Field(..., description="The X coordinate in millimeters.")
-    y: float = Field(..., description="The Y coordinate in millimeters.")
+    # Allowing X and Y to be None if not specified
+    x: Optional[float] = Field(None, description="The X coordinate in mm. Leave as null if not specified.")
+    y: Optional[float] = Field(None, description="The Y coordinate in mm. Leave as null if not specified.")
 
 class HoleFeature(BaseModel):
     type: Literal["hole"]
-    diameter: float = Field(..., description="Diameter of the hole in millimeters as a decimal.")
-    tolerance: str = Field(default="standard", description="Machining tolerance, e.g., 'H7' or 'standard'.")
-    depth: str = Field(..., description="Depth of the hole, e.g., 'through' or a millimeter value.")
-    count: int = Field(..., description="Total number of holes matching this exact specification.")
-    coordinates: List[Coordinate] = Field(..., description="List of X/Y coordinates for each hole.")
+    diameter: float = Field(..., description="Diameter of the hole in mm.")
+    tolerance: str = Field(default="standard")
+    depth: str = Field(default="through")
+    count: int = Field(default=1)
+    # The list can be empty or coordinates can be null
+    coordinates: Optional[List[Coordinate]] = Field(None, description="ONLY provide coordinates if explicitly stated. Otherwise, leave as null.")
 
 class PartMetadata(BaseModel):
     part_name: str
-    material: str = Field(..., description="Exact material specification, e.g., 'SS400' or '316L'.")
+    material: Optional[str] = Field(None, description="Material type. Leave as null if not explicitly mentioned.")
     surface_treatment: str = Field(default="None")
 
 class SpacerPart(BaseModel):
     part_metadata: PartMetadata
-    geometry_features: List[HoleFeature]    
+    geometry_features: List[HoleFeature]
