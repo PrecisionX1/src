@@ -67,42 +67,42 @@ def extract_cad_parameters(user_prompt: str):
 def check_and_clarify(validated_data, original_prompt: str):
     missing_items = []
     
-    # 1. Inspect the JSON for missing critical data
-    for idx, feature in enumerate(validated_data.geometry_features):
+    # 1. Check for missing block dimensions
+    if validated_data.dimensions.length is None:
+        missing_items.append("Overall Length of the part")
+    if validated_data.dimensions.width is None:
+        missing_items.append("Overall Width of the part")
+    if validated_data.dimensions.thickness is None:
+        missing_items.append("Thickness of the material")
+
+    # 2. Check for missing hole coordinates
+    for feature in validated_data.geometry_features:
         if feature.coordinates is None:
             missing_items.append(f"X/Y coordinates for the {feature.diameter}mm {feature.type}")
     
     # If nothing is missing, we give the green light!
     if not missing_items:
-        print("\n🟢 All critical data is present! Ready to generate CAD file.")
+        print("\n[READY] All critical data is present! Ready to generate CAD file.")
         return True
         
-    # 2. If data IS missing, trigger the Agentic Loop
-    print(f"\n⚠️ Missing critical data detected: {missing_items}")
+    # If data IS missing, trigger the Agentic Loop
+    print(f"\n[WARNING] Missing critical data detected: {missing_items}")
     print("Triggering Agentic Clarification Loop...\n")
     
-    # We instruct Gemini to act as a human-in-the-loop assistant
     system_prompt = f"""
     A factory floor worker submitted this request: "{original_prompt}"
     However, they forgot to provide the following critical dimensions: {missing_items}.
-    You are a professional machinist assistant. Write a short, polite, one-sentence question asking the worker to provide exactly this missing information so you can safely program the CNC machine. Do not use robotic or highly technical jargon.
+    You are a professional machinist assistant. Write a short, polite question asking the worker to provide exactly this missing information so you can safely program the CNC machine. Do not use robotic jargon.
     """
     
-    # Call Gemini standard text generation (no JSON forcing here)
-    try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=system_prompt,
-        )
-        
-        print("🤖 PrecisionX asks the worker:")
-        print(f"> {response.text}")
-        return False
-        
-    except errors.APIError as e:
-        print(f"\n[ERROR] Gemini API Error: {e.message}")
-        print("The Google servers are currently experiencing high demand. Please try running the script again in a few seconds.")
-        return False
+    response = client.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=system_prompt,
+    )
+    
+    print("[BOT] PrecisionX asks the worker:")
+    print(f"> {response.text}")
+    return False
 
     
 
